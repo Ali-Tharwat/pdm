@@ -137,6 +137,25 @@ class TestGetUserEmailFromGit:
         with git_patch, git_username_and_email_patch:
             assert utils.get_user_email_from_git() == ("username", "email")
 
+    def test_git_username_and_email_with_existing_cwd(self, tmp_path, mocker):
+        mocker.patch("pdm.utils.shutil.which", return_value="git")
+        check_output = mocker.patch("pdm.utils.subprocess.check_output", side_effect=["username", "email"])
+        assert utils.get_user_email_from_git(tmp_path) == ("username", "email")
+        assert check_output.call_args_list == [
+            mock.call(["git", "config", "user.name"], text=True, encoding="utf-8", cwd=tmp_path),
+            mock.call(["git", "config", "user.email"], text=True, encoding="utf-8", cwd=tmp_path),
+        ]
+
+    def test_git_username_and_email_with_nonexistent_cwd(self, tmp_path, mocker):
+        mocker.patch("pdm.utils.shutil.which", return_value="git")
+        check_output = mocker.patch("pdm.utils.subprocess.check_output", side_effect=["username", "email"])
+        missing = tmp_path / "nonexistent" / "child"
+        assert utils.get_user_email_from_git(missing) == ("username", "email")
+        assert check_output.call_args_list == [
+            mock.call(["git", "config", "user.name"], text=True, encoding="utf-8", cwd=tmp_path),
+            mock.call(["git", "config", "user.email"], text=True, encoding="utf-8", cwd=tmp_path),
+        ]
+
 
 @pytest.mark.parametrize(
     "given,expected",

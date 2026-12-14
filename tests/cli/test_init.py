@@ -1,4 +1,5 @@
 import argparse
+import shutil
 import sys
 from textwrap import dedent
 from unittest.mock import ANY
@@ -22,7 +23,7 @@ def enable_interactive_mode(mocker):
 
 
 def test_init_validate_python_requires(project_no_init, pdm):
-    result = pdm(["init"], input="\n\n\n\n\n\n\n3.7\n", obj=project_no_init)
+    result = pdm(["init"], input="\n\n\n\n\n\n\n\n3.7\n", obj=project_no_init)
     assert result.exit_code != 0
     assert "InvalidSpecifier" in result.stderr
 
@@ -32,7 +33,7 @@ def test_init_command(project_no_init, pdm, mocker):
         "pdm.cli.commands.init.get_user_email_from_git",
         return_value=("Testing", "me@example.org"),
     )
-    pdm(["init"], input="\ntest-project\n\n\n\n\n\n\n\n", strict=True, obj=project_no_init)
+    pdm(["init"], input="\n\ntest-project\n\n\n\n\n\n\n", strict=True, obj=project_no_init)
     python_version = f"{project_no_init.python.major}.{project_no_init.python.minor}"
     data = {
         "project": {
@@ -232,7 +233,7 @@ def test_init_updates_existing_pyproject_with_explicit_values(project_no_init, p
             "--backend",
             "setuptools",
         ],
-        input="\n\nUpdated description\n\n\n\n\n\n",
+        input="\n\n\nUpdated description\n\n\n\n\n",
         obj=project_no_init,
     )
 
@@ -251,7 +252,7 @@ def test_init_updates_existing_pyproject_with_explicit_values(project_no_init, p
 def test_init_asks_whether_to_initialize_git(project_no_init, pdm, mocker):
     initialize_git = mocker.patch("pdm.cli.commands.init.Command.initialize_git")
 
-    result = pdm(["init"], input="\ntest-project\n\n\n\n\n\n\nn\n", obj=project_no_init)
+    result = pdm(["init"], input="\nn\ntest-project\n\n\n\n\n\n\n", obj=project_no_init)
 
     assert result.exit_code == 0
     initialize_git.assert_not_called()
@@ -441,7 +442,7 @@ def test_init_command_library(project_no_init, pdm, mocker):
     )
     result = pdm(
         ["init"],
-        input="\ntest-project\n\ny\nTest Project\n1\n\n\n\n\n\n",
+        input="\n\ntest-project\n\ny\nTest Project\n1\n\n\n\n\n",
         obj=project_no_init,
     )
     assert result.exit_code == 0
@@ -495,7 +496,7 @@ def test_init_template_build_system(tmp_path, project_no_init, pdm, mocker, back
     )
     result = pdm(
         ["init", str(template_with_backend)],
-        input=f"\ntest-project\n\ny\nTest Project\n{backend_choice}\n\n\n\n\n\n",
+        input=f"\n\ntest-project\n\ny\nTest Project\n{backend_choice}\n\n\n\n\n",
         obj=project_no_init,
     )
     assert result.exit_code == 0
@@ -557,7 +558,7 @@ def test_init_non_interactive(project_no_init, pdm, mocker):
 def test_init_auto_create_venv(project_no_init, pdm, mocker):
     mocker.patch("pdm.models.python.PythonInfo.get_venv", return_value=None)
     project_no_init.project_config["python.use_venv"] = True
-    result = pdm(["init"], input="\ntest-project\n\ny\nTest Project\n1\n\n\n\n\n\n", obj=project_no_init)
+    result = pdm(["init"], input="\n\ntest-project\n\ny\nTest Project\n1\n\n\n\n\n", obj=project_no_init)
     assert result.exit_code == 0
     assert project_no_init.python.executable.parent.parent == project_no_init.root / ".venv"
     assert ".pdm-python" in (project_no_init.root / ".gitignore").read_text()
@@ -657,3 +658,45 @@ def test_init_with_project_version_non_interactive(project_no_init, pdm, mocker)
 
     with open(project_no_init.root.joinpath("pyproject.toml"), "rb") as fp:
         assert tomllib.load(fp) == data
+
+
+def test_init_reads_git_includeif_user_email_after_git_init(tmp_path, pdm, monkeypatch):
+    if shutil.which("git") is None:
+        pytest.skip("git executable not available")
+
+    scoped_parent = tmp_path / "github"
+    scoped_dir = scoped_parent / "demo"
+    scoped_dir.mkdir(parents=True)
+
+    scoped_cfg = tmp_path / "github.gitconfig"
+    scoped_cfg.write_text("[user]\n\tname = Scoped User\n\temail = scoped@github.example\n", encoding="utf-8")
+
+    global_cfg = tmp_path / "global.gitconfig"
+    global_cfg.write_text(
+        "[user]\n"
+        "\tname = Global User\n"
+        "\temail = global@example.com\n"
+        f'[includeIf "gitdir/i:{scoped_parent.resolve().as_posix()}/"]\n'
+        f"\tpath = {scoped_cfg.resolve().as_posix()}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    with cd(tmp_path):
+        result = pdm(["init", "-n", "--python", sys.executable, "-p", str(scoped_dir)], cleanup=False)
+
+    assert result.exit_code == 0
+    assert (scoped_dir / ".git").exists()
+    with open(scoped_dir / "pyproject.toml", "rb") as fp:
+        data = tomllib.load(fp)
+    assert data["project"]["authors"] == [{"name": "Scoped User", "email": "scoped@github.example"}]
+
+
+def test_new_no_git_nonexistent_dir(tmp_path, pdm):
+    target = tmp_path / "brandnew"
+    result = pdm(["new", "-n", "--no-git", "--python", sys.executable, str(target)], cleanup=False)
+
+    assert result.exit_code == 0
+    assert (target / "pyproject.toml").exists()
+    assert not (target / ".git").exists()

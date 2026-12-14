@@ -119,19 +119,27 @@ def convert_hashes(files: list[FileHash]) -> dict[str, list[str]]:
     return result
 
 
-def get_user_email_from_git() -> tuple[str, str]:
+def get_user_email_from_git(cwd: Path | None = None) -> tuple[str, str]:
     """Get username and email from git config.
     Return empty if not configured or git is not found.
     """
     git = shutil.which("git")
     if not git:
         return "", ""
+    run_cwd: Path | None = None
+    if cwd is not None:
+        run_cwd = cwd
+        while not run_cwd.exists() and run_cwd != run_cwd.parent:
+            run_cwd = run_cwd.parent
+    kwargs: dict[str, Any] = {"text": True, "encoding": "utf-8"}
+    if run_cwd is not None:
+        kwargs["cwd"] = run_cwd
     try:
-        username = subprocess.check_output([git, "config", "user.name"], text=True, encoding="utf-8").strip()
+        username = subprocess.check_output([git, "config", "user.name"], **kwargs).strip()
     except subprocess.CalledProcessError:
         username = ""
     try:
-        email = subprocess.check_output([git, "config", "user.email"], text=True, encoding="utf-8").strip()
+        email = subprocess.check_output([git, "config", "user.email"], **kwargs).strip()
     except subprocess.CalledProcessError:
         email = ""
     return username, email

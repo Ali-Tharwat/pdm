@@ -51,6 +51,7 @@ class Command(BaseCommand):
             return
 
         try:
+            project.root.mkdir(parents=True, exist_ok=True)
             subprocess.run(
                 [git_command, "init"],
                 cwd=project.root,
@@ -62,6 +63,14 @@ class Command(BaseCommand):
         except subprocess.CalledProcessError as e:
             project.core.ui.error(f"Failed to initialize Git repository: {e.stderr}")
 
+    def _maybe_init_git(self, project: Project, options: argparse.Namespace, is_workspace_member: bool) -> None:
+        if is_workspace_member:
+            options.init_git = False
+        elif options.init_git and self.interactive:
+            options.init_git = termui.confirm("Do you want to initialize a git repository?", default=True)
+        if options.init_git:
+            self.initialize_git(project)
+
     def do_init(self, project: Project, options: argparse.Namespace) -> None:
         """Bootstrap the project and create a pyproject.toml"""
         hooks = HookManager(project, options.skip)
@@ -72,21 +81,17 @@ class Command(BaseCommand):
         match options.generator:
             case "copier":
                 self._init_copier(project, options)
+                self._maybe_init_git(project, options, is_workspace_member)
             case "cookiecutter":
                 self._init_cookiecutter(project, options)
+                self._maybe_init_git(project, options, is_workspace_member)
             case _:
                 if not is_workspace_member:
                     self.set_python(project, options.python, hooks)
+                self._maybe_init_git(project, options, is_workspace_member)
                 self._init_builtin(project, options)
         if is_workspace_member and not has_gitignore:
             gitignore_file.unlink(missing_ok=True)
-
-        if is_workspace_member:
-            options.init_git = False
-        elif options.init_git and self.interactive:
-            options.init_git = termui.confirm("Do you want to initialize a git repository?", default=True)
-        if options.init_git:
-            self.initialize_git(project)
 
         hooks.try_emit("post_init")
 
@@ -221,7 +226,7 @@ class Command(BaseCommand):
         # alone unless a new license is given
         keep_license_file = isinstance(existing_license, dict) and license == existing_license.get("file")
 
-        git_user, git_email = get_user_email_from_git()
+        git_user, git_email = get_user_email_from_git(project.root)
         existing_authors = existing_project.get("authors", [])
         existing_author = existing_authors[0] if existing_authors else {}
         author = self.ask("Author name", existing_author.get("name", git_user))
